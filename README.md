@@ -35,9 +35,10 @@ examServer/
 │   │   ├── connectToDB.py
 │   │   ├── connectToDBServer.py
 │   │   ├── createAndPopulate.py
+│   │   ├── hostSets.py     # persistent PC IP -> assigned set mapping
 │   │   └── gdrive/         # Google Sheets student roster
 │   ├── salp/               # wire protocol (send/receive JSON)
-│   └── utils/              # interactive args, folders, dialog, slot helper
+│   └── utils/              # args, folders, dialog, slot helper, question sets
 └── tests/                  # contract tests with a stub database
 ```
 
@@ -47,23 +48,50 @@ examServer/
 cd ~/Work/CSE422L/examServer
 conda env create -f server/environment.yml
 conda activate jmx422lenv
-cp server/.env.example server/.env      # then edit DB_* credentials
+cp .env.example server/.env      # then edit DB_* credentials
 # Put service_account.json inside server/, or set GOOGLE_SERVICE_ACCOUNT_JSON.
 ```
 
 Create the question folders like this (no judge/testcase folders needed):
 
 ```
-~/questions/<exam_id>/Q1/Q1.md
-~/questions/<exam_id>/Q1/Q1.py
-~/questions/<exam_id>/Q2/Q2.md
+~/questions/<exam_id>/A/genetic_algorithm.py
+~/questions/<exam_id>/B/a_star.py
 ...
 ```
 
 `<exam_id>` is generated from the interactive setup, e.g.
-`cse422l_fall2026_section1_quiz0`. Each question subfolder needs at least one
-`.md`, `.py`, `.java`, or `.cpp` file. Folders starting with `~` are ignored.
-Responses are created automatically under `~/responses/<exam_id>/<student_id>/`.
+`cse422l_fall2026_section1_quiz0`. Each directory directly inside the exam
+folder is a **set** (A, B, ...). Every `.md`, `.py`, `.java`, or `.cpp` file in
+a set is one question; its filename stem becomes the question ID shown to the
+student (e.g. `genetic_algorithm.py` → `genetic_algorithm`). Folders starting
+with `~` are ignored. Responses are created automatically under
+`~/responses/<exam_id>/<student_id>/`.
+
+### Host-based set distribution
+
+Sets are sorted naturally, and the trailing number in the PC hostname decides
+which set that PC receives:
+
+```
+set_index = (host_number - 1) % number_of_sets
+```
+
+With sets `[A, B]`:
+
+| Host | Set |
+| --- | --- |
+| `examkiosk1` | A |
+| `examkiosk2` | B |
+| `examkiosk3` | A |
+| `examkiosk4` | B |
+
+With three sets `[A, B, C]`, hosts 1–4 get `A, B, C, A`. Hostnames without a
+trailing number get a stable hash-based assignment. The assignment made at
+`jmx start` is stored in the `host_sets` table (keyed by the PC's IP), so a
+later `jmx get questions` from that same PC receives its own set again, even
+after a server restart. The `host_sets` table is created automatically if an
+older exam database does not have it.
 
 Run it:
 
@@ -83,8 +111,8 @@ the database already exists, neither step is repeated.
 | --- | --- | --- |
 | `jmx hello` | handled locally by `jmxd` | `jmx` prints `Hi!` |
 | `jmx hello --server` | `hello` | `status`, `message` (includes ungraded notice) |
-| `jmx start -i ID` | `start` | `student_id`, `student_name`, `exam_id`, `questions[{qid, content, extension}]` |
-| `jmx get questions` | `get_questions` | `questions[...]` in the same shape |
+| `jmx start -i ID` | `start` | `student_id`, `student_name`, `exam_id`, `set`, `questions[{qid, content, extension}]` for that host's set |
+| `jmx get questions` | `get_questions` | `set` + `questions[...]` for the same host's set |
 | `jmx submit -q Q1 -f Q1.py` | `submit` | `verdict="UNGRADED"`, `score=0`, `details` with the notice |
 | `jmx get stats` | `get_stats` | `payload.stats` string with submission counts, no scores |
 | `jmx get recent-submissions -q Q1` | `get_recent_submissions` | up to 3 newest `{filename, content, extension}` |

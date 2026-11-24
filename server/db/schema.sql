@@ -33,3 +33,11 @@ CREATE TABLE submissions (
     FOREIGN KEY (student_id) REFERENCES students(id),
     INDEX idx_submissions_student_question (student_id, question_id)
 );
+
+-- Which question set was assigned to each remote PC (keyed by its TCP IP).
+CREATE TABLE host_sets (
+    client_ip VARCHAR(45) PRIMARY KEY,
+    hostname  VARCHAR(255) NOT NULL,
+    set_name  VARCHAR(64)  NOT NULL,
+    time      TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

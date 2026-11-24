@@ -26,7 +26,7 @@ def _validate_request(payload, user_args):
     payload = payload if isinstance(payload, dict) else {}
     user_args = user_args if isinstance(user_args, dict) else {}
 
-    qid = _plain_component(payload.get("qid"), "qid").upper()
+    qid = _plain_component(payload.get("qid"), "qid")
     filename = _plain_component(payload.get("filename"), "filename")
     extension = os.path.splitext(filename)[1].lower().lstrip(".")
     if not extension:

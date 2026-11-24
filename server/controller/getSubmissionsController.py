@@ -31,7 +31,7 @@ def _validate_request(payload, user_args):
         return None, None, None, "Missing responses_folder in server arguments."
 
     student_id = student_id.strip()
-    qid = qid.strip().upper()
+    qid = qid.strip()
 
     # Both values are path components, so reject anything that could escape
     # the responses folder before touching the filesystem.

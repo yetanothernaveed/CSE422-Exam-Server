@@ -38,12 +38,13 @@ class SchemaSetupTests(unittest.TestCase):
         createAndPopulate.apply_schema(connection, "cse422l_test")
 
         statements = connection.cursor_obj.statements
-        self.assertEqual(len(statements), 5)
+        self.assertEqual(len(statements), 6)
         self.assertIn("CREATE DATABASE IF NOT EXISTS cse422l_test", statements[0])
         self.assertEqual(statements[1], "USE cse422l_test")
         self.assertIn("CREATE TABLE students", statements[2])
         self.assertIn("CREATE TABLE sessions", statements[3])
         self.assertIn("CREATE TABLE submissions", statements[4])
+        self.assertIn("CREATE TABLE host_sets", statements[5])
 
         self.assertFalse(any("__DB_NAME__" in statement for statement in statements))
         self.assertFalse(

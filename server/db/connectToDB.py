@@ -2,6 +2,7 @@ import os
 import re
 import threading
 
+from . import hostSets
 from .connectToDBServer import connect_to_mysql_server, close_connection_to_mysql_server
 from .createAndPopulate import create_and_populate_database
 
@@ -107,6 +108,7 @@ def connect_to_mysql_database(section, database_name):
             autocommit=True,
         )
         DB_CONN_POOL = BlockingConnectionPool(pool, DB_POOL_SIZE)
+        hostSets.ensure_table(DB_CONN_POOL)
         return DB_CONN_POOL
     except Error as e:
         raise Error(f"Error while connecting to MySQL database '{database_name}': {e}") from e

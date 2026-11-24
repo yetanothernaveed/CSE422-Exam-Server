@@ -1,33 +1,46 @@
 import os
 
-QUESTION_EXTENSIONS = {".md", ".py", ".java", ".cpp"}
+from db import hostSets
+from utils import questionSets
 
 
-def get_questions(questions_folder):
-    """List question files one level below the exam's question folder."""
-    questions = []
-    for root, dirs, _ in os.walk(questions_folder):
-        for dir_name in dirs:
-            if dir_name.startswith("~"):
-                continue
-
-            dir_path = os.path.join(root, dir_name)
-            for file_name in os.listdir(dir_path):
-                if file_name.startswith("~"):
-                    continue
-                extension = os.path.splitext(file_name)[1].lower()
-                if extension in QUESTION_EXTENSIONS:
-                    questions.append(
-                        {
-                            "qid": dir_name,
-                            "path": os.path.join(dir_path, file_name),
-                            "extension": extension,
-                        }
-                    )
-    return questions
+def _client_ip(client_addr):
+    if isinstance(client_addr, (tuple, list)) and client_addr:
+        return client_addr[0]
+    return client_addr if client_addr else None
 
 
-def get_questions_controller(payload, user_args):
+def _resolve_set(payload, user_args, DB_CONN_POOL, client_addr):
+    """Return (selected_set, error)."""
+    questions_folder = user_args.get("questions_folder")
+    set_names = questionSets.list_sets(questions_folder)
+    payload = payload if isinstance(payload, dict) else {}
+
+    requested = payload.get("set")
+    if requested:
+        requested = str(requested).strip()
+        if requested not in set_names:
+            return None, f"Unknown question set: {requested}"
+        return requested, None
+
+    assigned = hostSets.lookup(DB_CONN_POOL, _client_ip(client_addr))
+    if assigned and assigned in set_names:
+        return assigned, None
+
+    if len(set_names) == 1:
+        return set_names[0], None
+
+    # No host mapping available (e.g. server restarted). Keep the command
+    # working, but say so explicitly in the response message.
+    return None, None
+
+
+def get_questions(questions_folder, set_name=None):
+    """Backward-compatible wrapper around the set-aware question loader."""
+    return questionSets.get_questions(questions_folder, set_name)
+
+
+def get_questions_controller(payload, user_args, DB_CONN_POOL=None, client_addr=None):
     if not user_args or not isinstance(user_args, dict):
         raise ValueError("Get Questions Controller: User arguments must be provided")
 
@@ -37,19 +50,25 @@ def get_questions_controller(payload, user_args):
             "Get Questions Controller: 'questions_folder' must be provided in user arguments"
         )
 
-    questions_payload = []
-    for question in get_questions(questions_folder):
-        with open(question["path"], "r", encoding="utf-8", errors="replace") as file:
-            questions_payload.append(
-                {
-                    "qid": question["qid"],
-                    "content": file.read(),
-                    "extension": question["extension"],
-                }
-            )
+    selected_set, error = _resolve_set(payload, user_args, DB_CONN_POOL, client_addr)
+    if error:
+        return {"status": "ERROR", "message": error}
+
+    questions = questionSets.read_questions(os.fspath(questions_folder), selected_set)
+
+    if selected_set:
+        message = (
+            f"Questions from set {selected_set} retrieved successfully. "
+            "This exam is ungraded."
+        )
+    else:
+        message = (
+            "Questions from all sets retrieved successfully (host set could not "
+            "be determined). This exam is ungraded."
+        )
 
     return {
         "status": "SUCCESS",
-        "message": "Questions retrieved successfully. This exam is ungraded.",
-        "payload": {"questions": questions_payload},
+        "message": message,
+        "payload": {"set": selected_set, "questions": questions},
     }

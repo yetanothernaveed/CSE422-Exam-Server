@@ -17,7 +17,7 @@ def handle_client(conn, addr, user_args, DB_CONN_POOL):
 
         print(f"\nReceived Message: {message_json}\n")
 
-        server_response = router(message_json, user_args, DB_CONN_POOL)
+        server_response = router(message_json, user_args, DB_CONN_POOL, client_addr=addr)
         send.send_json(conn, server_response)
 
     except Exception as e:

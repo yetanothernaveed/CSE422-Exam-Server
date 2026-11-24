@@ -12,6 +12,7 @@ sys.path.insert(0, str(SERVER_DIR))
 import router
 from controller import startController
 from db import connectToDB
+from utils import questionSets
 
 
 class FakeCursor:
@@ -46,6 +47,20 @@ class FakeCursor:
             ]
             self.store["sessions"].append((hostname, student_id, datetime.now()))
             self._rows = []
+        elif "create table if not exists host_sets" in sql:
+            self._rows = []
+        elif "replace into host_sets" in sql:
+            client_ip, hostname, set_name = params
+            self.store["host_sets"][client_ip] = (
+                client_ip,
+                hostname,
+                set_name,
+                datetime.now(),
+            )
+            self._rows = []
+        elif "from host_sets where client_ip" in sql:
+            row = self.store["host_sets"].get(params[0])
+            self._rows = [(row[2],)] if row else []
         elif "insert into submissions" in sql:
             self.store["submissions"].append((params[0], params[1], params[2], datetime.now()))
             self._rows = []
@@ -101,6 +116,7 @@ class FakePool:
             "students": {"S1"},
             "sessions": [],
             "submissions": [],
+            "host_sets": {},
         }
 
     def get_connection(self):
@@ -113,16 +129,20 @@ class RouterContractTests(unittest.TestCase):
         base = Path(self.temp_dir.name)
         self.exam_id = "cse422l_test"
 
-        question_folder = base / "questions" / self.exam_id / "Q1"
-        question_folder.mkdir(parents=True)
-        (question_folder / "Q1.md").write_text("Question Q1", encoding="utf-8")
+        exam_folder = base / "questions" / self.exam_id
+        for set_name, filename in (("A", "genetic_algorithm.py"), ("B", "a_star.py")):
+            set_folder = exam_folder / set_name
+            set_folder.mkdir(parents=True)
+            (set_folder / filename).write_text(
+                f"# question from set {set_name}\n", encoding="utf-8"
+            )
 
         responses_folder = base / "responses" / self.exam_id
         responses_folder.mkdir(parents=True)
 
         self.user_args = {
             "exam_id": self.exam_id,
-            "questions_folder": question_folder.parent,
+            "questions_folder": exam_folder,
             "responses_folder": responses_folder,
             "total_time": 60,
         }
@@ -139,11 +159,29 @@ class RouterContractTests(unittest.TestCase):
         startController.request_approval_dialog = self.original_dialog
         self.temp_dir.cleanup()
 
-    def call(self, action, payload=None):
+    def call(self, action, payload=None, client_addr=None):
         return router.router(
             {"action": action, "payload": payload if payload is not None else {}},
             self.user_args,
             self.pool,
+            client_addr=client_addr,
+        )
+
+    def test_neighboring_hosts_get_alternating_sets(self):
+        sets = questionSets.list_sets(self.user_args["questions_folder"])
+        self.assertEqual(sets, ["A", "B"])
+        self.assertEqual(questionSets.assign_set("examkiosk1", sets), "A")
+        self.assertEqual(questionSets.assign_set("examkiosk2", sets), "B")
+        self.assertEqual(questionSets.assign_set("examkiosk3", sets), "A")
+
+        three_sets = ["A", "B", "C"]
+        self.assertEqual(
+            [questionSets.assign_set(f"pc{number}", three_sets) for number in range(1, 5)],
+            ["A", "B", "C", "A"],
+        )
+        self.assertEqual(
+            questionSets.assign_set("kiosk-without-number", sets),
+            questionSets.assign_set("kiosk-without-number", sets),
         )
 
     def test_stats_with_no_submissions_is_success(self):
@@ -157,30 +195,63 @@ class RouterContractTests(unittest.TestCase):
     def test_every_cli_action_is_handled(self):
         hello = self.call("hello")
         self.assertEqual(hello["status"], "SUCCESS")
-        self.assertIn("ungraded", hello["message"].lower())
+        self.assertIn("graded", hello["message"].lower())
+        self.assertIn("no scores", hello["message"].lower())
 
-        start = self.call("start", {"student_id": "S1", "hostname": "pc1"})
+        start = self.call(
+            "start",
+            {"student_id": "S1", "hostname": "examkiosk1"},
+            client_addr=("10.0.0.1", 40001),
+        )
         self.assertEqual(start["status"], "SUCCESS")
         for key in ("student_id", "student_name", "exam_id", "questions", "notice"):
             self.assertIn(key, start["payload"])
-        self.assertEqual(start["payload"]["questions"][0]["qid"], "Q1")
+        self.assertEqual(start["payload"]["set"], "A")
+        self.assertEqual(start["payload"]["total_sets"], 2)
+        self.assertEqual(
+            [question["qid"] for question in start["payload"]["questions"]],
+            ["genetic_algorithm"],
+        )
         self.assertIn("ungraded", start["payload"]["notice"].lower())
+
+        kiosk2 = self.call(
+            "start",
+            {"student_id": "S1", "hostname": "examkiosk2"},
+            client_addr=("10.0.0.2", 40002),
+        )
+        self.assertEqual(kiosk2["payload"]["set"], "B")
+        self.assertEqual(
+            [question["qid"] for question in kiosk2["payload"]["questions"]], ["a_star"]
+        )
+
+        kiosk3 = self.call(
+            "start",
+            {"student_id": "S1", "hostname": "examkiosk3"},
+            client_addr=("10.0.0.3", 40003),
+        )
+        self.assertEqual(kiosk3["payload"]["set"], "A")
 
         end = self.call("end", {"student_id": "S1"})
         self.assertEqual(end["status"], "SUCCESS")
 
-        questions = self.call("get_questions")
+        questions = self.call("get_questions", client_addr=("10.0.0.2", 40002))
         self.assertEqual(questions["status"], "SUCCESS")
-        self.assertEqual(questions["payload"]["questions"][0]["extension"], ".md")
+        self.assertEqual(questions["payload"]["set"], "B")
+        self.assertEqual(questions["payload"]["questions"][0]["qid"], "a_star")
+        self.assertIn("set b", questions["message"].lower())
+
+        questions_again = self.call("get_questions", client_addr=("10.0.0.1", 40001))
+        self.assertEqual(questions_again["payload"]["set"], "A")
+        self.assertEqual(questions_again["payload"]["questions"][0]["qid"], "genetic_algorithm")
 
         code = "print('hello')\n"
         submission = self.call(
             "submit",
             {
                 "student_id": "S1",
-                "pc_id": "pc1",
-                "qid": "q1",
-                "filename": "Q1.py",
+                "pc_id": "examkiosk1",
+                "qid": "genetic_algorithm",
+                "filename": "genetic_algorithm.py",
                 "code": code,
             },
         )
@@ -193,19 +264,21 @@ class RouterContractTests(unittest.TestCase):
         self.assertEqual(len(self.pool.store["submissions"]), 1)
 
         student_folder = Path(self.user_args["responses_folder"]) / "S1"
-        saved_files = list(student_folder.glob("Q1_*.py"))
+        saved_files = list(student_folder.glob("genetic_algorithm_*.py"))
         self.assertEqual(len(saved_files), 1)
         self.assertNotIn("scored", saved_files[0].name)
         self.assertEqual(saved_files[0].read_text(encoding="utf-8"), code)
 
         stats = self.call("get_stats", {"student_id": "S1"})
         self.assertEqual(stats["status"], "SUCCESS")
-        self.assertIn("Q1", stats["payload"]["stats"])
+        self.assertIn("genetic_algorithm", stats["payload"]["stats"])
         self.assertNotIn("Best Score", stats["payload"]["stats"])
         self.assertIn("ungraded", stats["payload"]["stats"].lower())
 
         for action in ("get_recent_submissions", "get_best_submission"):
-            response = self.call(action, {"student_id": "S1", "qid": "Q1"})
+            response = self.call(
+                action, {"student_id": "S1", "qid": "genetic_algorithm"}
+            )
             self.assertEqual(response["status"], "SUCCESS")
             self.assertIn("ungraded", response["message"].lower())
             submissions = response["payload"]["submissions"]

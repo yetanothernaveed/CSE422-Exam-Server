@@ -9,12 +9,12 @@ from controller.getSubmissionsController import (
 )
 
 UNGRADED_NOTICE = (
-    "Hi! I am the CSE422L exam server. This exam is ungraded: your submissions "
+    "Hi! I am the CSE422L exam server. This exam is not aut-graded: your submissions "
     "are saved but no scores or verdicts are computed for this course."
 )
 
 
-def router(message_json, user_args, DB_CONN_POOL):
+def router(message_json, user_args, DB_CONN_POOL, client_addr=None):
     message_json = message_json if isinstance(message_json, dict) else {}
     action = message_json.get("action")
     payload = message_json.get("payload")
@@ -22,11 +22,15 @@ def router(message_json, user_args, DB_CONN_POOL):
     if action == "hello":
         return {"status": "SUCCESS", "message": UNGRADED_NOTICE}
     elif action == "start":
-        return start_controller(payload, user_args)
+        return start_controller(
+            payload, user_args, DB_CONN_POOL=DB_CONN_POOL, client_addr=client_addr
+        )
     elif action == "end":
         return end_controller(payload, user_args)
     elif action == "get_questions":
-        return get_questions_controller(payload, user_args)
+        return get_questions_controller(
+            payload, user_args, DB_CONN_POOL=DB_CONN_POOL, client_addr=client_addr
+        )
     elif action == "submit":
         return submit(payload, user_args, DB_CONN_POOL)
     elif action == "get_stats":

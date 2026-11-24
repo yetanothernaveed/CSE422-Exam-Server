@@ -2,8 +2,9 @@ import os
 import threading
 
 from controller.getQuestionsController import get_questions_controller
-from db import connectToDB
+from db import connectToDB, hostSets
 from db.createAndPopulate import DatabaseError
+from utils import questionSets
 from utils.promptWindow import request_approval_dialog
 
 UNGRADED_NOTICE = (
@@ -88,7 +89,7 @@ def _build_session_approval_request(hostname, student_id, previous_sessions):
     return title, "\n".join(lines)
 
 
-def start_controller(payload, user_args=None):
+def start_controller(payload, user_args=None, DB_CONN_POOL=None, client_addr=None):
     if not user_args or not isinstance(user_args, dict):
         raise ValueError("Start Controller: User arguments must be provided")
 
@@ -109,7 +110,7 @@ def start_controller(payload, user_args=None):
     student_id = student_id.strip()
     hostname = hostname.strip()
 
-    pool = connectToDB.DB_CONN_POOL
+    pool = DB_CONN_POOL or connectToDB.DB_CONN_POOL
     if not pool:
         raise DatabaseError("Database connection is not established. Please connect first.")
 
@@ -127,6 +128,21 @@ def start_controller(payload, user_args=None):
                 "status": "ERROR",
                 "message": f"Student with id {student_id} was not found in student list.",
             }
+
+        set_names = questionSets.list_sets(user_args.get("questions_folder"))
+        if not set_names:
+            return {
+                "status": "ERROR",
+                "message": "No question sets found in the exam's questions folder.",
+            }
+        assigned_set = questionSets.assign_set(hostname, set_names)
+        client_ip = (
+            client_addr[0]
+            if isinstance(client_addr, (tuple, list)) and client_addr
+            else None
+        )
+        hostSets.record(pool, client_ip, hostname, assigned_set)
+        print(f"Host {hostname} assigned question set {assigned_set}.")
 
         with _get_session_lock(hostname):
             cursor.execute(
@@ -166,16 +182,27 @@ def start_controller(payload, user_args=None):
         if conn is not None:
             conn.close()
 
-    questions = get_questions_controller(payload, user_args)["payload"]["questions"]
+    questions_payload = dict(payload)
+    questions_payload["set"] = assigned_set
+    questions_response = get_questions_controller(
+        questions_payload, user_args, DB_CONN_POOL=pool, client_addr=client_addr
+    )
+    if questions_response.get("status") != "SUCCESS":
+        return questions_response
 
     return {
         "status": "SUCCESS",
-        "message": f"Student {student_id} found. {UNGRADED_NOTICE}",
+        "message": (
+            f"Student {student_id} found on {hostname}. "
+            f"Assigned question set {assigned_set}. {UNGRADED_NOTICE}"
+        ),
         "payload": {
             "student_id": found[0],
             "student_name": found[1],
             "exam_id": user_args.get("exam_id"),
-            "questions": questions,
+            "set": assigned_set,
+            "total_sets": len(set_names),
+            "questions": questions_response["payload"]["questions"],
             "notice": UNGRADED_NOTICE,
         },
     }
