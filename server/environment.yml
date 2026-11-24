@@ -1,0 +1,12 @@
+name: jmx422lenv
+channels:
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - tk
+  - pip:
+      - gspread==6.2.1
+      - google-auth==2.49.2
+      - mysql-connector-python==9.7.0
+      - python-dotenv==1.2.2
