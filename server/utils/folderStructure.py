@@ -1,40 +1,34 @@
 from pathlib import Path
 
-# Kept in sync with getQuestionsController. No judge/testcase folders needed.
-QUESTION_EXTENSIONS = {".md", ".py", ".java", ".cpp"}
+from . import questionSets
+
+# Kept in sync with the question loader. No judge/testcase folders needed.
+QUESTION_EXTENSIONS = questionSets.QUESTION_EXTENSIONS
 
 
 def validate_questions_folder(questions_folder_root, exam_id):
-    """Check that the exam's question folder contains deliverable questions."""
+    """Check that every set contains at least one deliverable question."""
     questions_root = Path(questions_folder_root).expanduser()
     exam_folder = questions_root / str(exam_id)
 
     if not exam_folder.is_dir():
         raise FileNotFoundError(f"Questions folder with exam ID does not exist: {exam_folder}")
 
-    subfolders = sorted(
-        folder
-        for folder in exam_folder.iterdir()
-        if folder.is_dir() and not folder.name.startswith("~")
-    )
-    if not subfolders:
-        raise FileNotFoundError(f"No question folders found inside: {exam_folder}")
+    sets = questionSets.list_sets(exam_folder)
+    if not sets:
+        raise FileNotFoundError(f"No question sets found inside: {exam_folder}")
 
-    print(f"Found {len(subfolders)} question folder(s) inside '{exam_folder}':")
-    for folder in subfolders:
-        print(f" - {folder.name}")
-
-        question_files = [
-            item
-            for item in folder.iterdir()
-            if item.is_file()
-            and not item.name.startswith("~")
-            and item.suffix.lower() in QUESTION_EXTENSIONS
-        ]
-        if not question_files:
+    print(f"Found {len(sets)} question set(s) inside '{exam_folder}':")
+    for set_name in sets:
+        questions = questionSets.get_questions(exam_folder, set_name)
+        if not questions:
             raise FileNotFoundError(
-                f"Question folder '{folder.name}' has no {', '.join(sorted(QUESTION_EXTENSIONS))} file."
+                f"Question set '{set_name}' has no "
+                f"{', '.join(sorted(QUESTION_EXTENSIONS))} file in a question folder."
             )
+
+        qids = ", ".join(question["qid"] for question in questions)
+        print(f" - {set_name}: {len(questions)} question(s) [{qids}]")
 
     return exam_folder
 

@@ -52,33 +52,80 @@ def assign_set(hostname, set_names):
 
 
 def get_questions(questions_folder, set_name=None):
-    """List question files, using each file's stem as the question ID."""
+    """List the question files inside each set.
+
+    Supported layouts::
+
+        questions/<exam_id>/<set>/<question>/<file>.py   (example setup)
+        questions/<exam_id>/<set>/<file>.py              (flat, still accepted)
+
+    A folder directly inside a set is a question, so its name becomes the
+    question ID. This matches the original ``<qid>/<qid><ext>`` layout that
+    jmxd creates in the student's workspace. Files placed directly in the set
+    still use their filename stem as the question ID.
+    """
     questions = []
     set_names = [set_name] if set_name else list_sets(questions_folder)
+    seen = set()
 
     for name in set_names:
         set_path = os.path.join(questions_folder, name)
         if not os.path.isdir(set_path):
             continue
 
-        for file_name in sorted(os.listdir(set_path)):
-            if file_name.startswith("~"):
-                continue
-            extension = os.path.splitext(file_name)[1].lower()
-            if extension not in QUESTION_EXTENSIONS:
-                continue
-
-            stem = os.path.splitext(file_name)[0]
-            qid = re.sub(r"[^A-Za-z0-9_-]", "_", stem)
-            questions.append(
-                {
-                    "qid": qid,
-                    "set": name,
-                    "path": os.path.join(set_path, file_name),
-                    "extension": extension,
-                }
+        for root, dirs, filenames in os.walk(set_path, followlinks=False):
+            # Editor backups and symlinked folders must never be delivered.
+            dirs[:] = sorted(
+                dir_name
+                for dir_name in dirs
+                if not dir_name.startswith("~")
+                and not os.path.islink(os.path.join(root, dir_name))
             )
 
+            relative_dir = os.path.relpath(root, set_path)
+            question_folder = "" if relative_dir == "." else relative_dir.split(os.sep)[0]
+
+            for file_name in sorted(filenames):
+                if file_name.startswith("~"):
+                    continue
+                full_path = os.path.join(root, file_name)
+                if os.path.islink(full_path) or not os.path.isfile(full_path):
+                    continue
+
+                extension = os.path.splitext(file_name)[1].lower()
+                if extension not in QUESTION_EXTENSIONS:
+                    continue
+
+                stem = question_folder or os.path.splitext(file_name)[0]
+                qid = re.sub(r"[^A-Za-z0-9_-]", "_", stem) or "question"
+
+                # jmxd writes <qid>/<qid><extension>, so two files with the
+                # same qid and extension would overwrite each other.
+                key = (name, qid, extension)
+                if key in seen:
+                    print(
+                        f"Warning: skipping duplicate question {qid}{extension} "
+                        f"in set {name}: {full_path}"
+                    )
+                    continue
+                seen.add(key)
+
+                questions.append(
+                    {
+                        "qid": qid,
+                        "set": name,
+                        "path": full_path,
+                        "extension": extension,
+                    }
+                )
+
+    questions.sort(
+        key=lambda item: (
+            _natural_key(item["set"]),
+            _natural_key(item["qid"]),
+            item["extension"],
+        )
+    )
     return questions
 
 

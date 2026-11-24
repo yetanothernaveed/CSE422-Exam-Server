@@ -12,7 +12,7 @@ sys.path.insert(0, str(SERVER_DIR))
 import router
 from controller import startController
 from db import connectToDB
-from utils import questionSets
+from utils import folderStructure, questionSets
 
 
 class FakeCursor:
@@ -131,9 +131,10 @@ class RouterContractTests(unittest.TestCase):
 
         exam_folder = base / "questions" / self.exam_id
         for set_name, filename in (("A", "genetic_algorithm.py"), ("B", "a_star.py")):
-            set_folder = exam_folder / set_name
-            set_folder.mkdir(parents=True)
-            (set_folder / filename).write_text(
+            # Mirror the example setup: <exam_id>/<set>/Q1/<question file>.
+            question_folder = exam_folder / set_name / "Q1"
+            question_folder.mkdir(parents=True)
+            (question_folder / filename).write_text(
                 f"# question from set {set_name}\n", encoding="utf-8"
             )
 
@@ -184,6 +185,37 @@ class RouterContractTests(unittest.TestCase):
             questionSets.assign_set("kiosk-without-number", sets),
         )
 
+    def test_question_discovery_supports_nested_and_flat_sets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+
+            nested = base / "nested_exam"
+            question_folder = nested / "A" / "Q1"
+            question_folder.mkdir(parents=True)
+            (question_folder / "genetic_algorithm.py").write_text(
+                "nested code\n", encoding="utf-8"
+            )
+            (nested / "A" / "~backup.py").write_text("ignore me\n", encoding="utf-8")
+
+            folderStructure.validate_questions_folder(base, "nested_exam")
+            self.assertEqual(
+                [question["qid"] for question in questionSets.get_questions(nested, "A")],
+                ["Q1"],
+            )
+            self.assertEqual(
+                questionSets.read_questions(nested, "A")[0]["content"], "nested code\n"
+            )
+
+            flat = base / "flat_exam"
+            (flat / "A").mkdir(parents=True)
+            (flat / "A" / "genetic_algorithm.py").write_text("flat code\n", encoding="utf-8")
+
+            folderStructure.validate_questions_folder(base, "flat_exam")
+            self.assertEqual(
+                [question["qid"] for question in questionSets.get_questions(flat, "A")],
+                ["genetic_algorithm"],
+            )
+
     def test_stats_with_no_submissions_is_success(self):
         response = self.call("get_stats", {"student_id": "S1"})
         self.assertEqual(response["status"], "SUCCESS")
@@ -209,8 +241,10 @@ class RouterContractTests(unittest.TestCase):
         self.assertEqual(start["payload"]["set"], "A")
         self.assertEqual(start["payload"]["total_sets"], 2)
         self.assertEqual(
-            [question["qid"] for question in start["payload"]["questions"]],
-            ["genetic_algorithm"],
+            [question["qid"] for question in start["payload"]["questions"]], ["Q1"]
+        )
+        self.assertEqual(
+            start["payload"]["questions"][0]["content"], "# question from set A\n"
         )
         self.assertIn("ungraded", start["payload"]["notice"].lower())
 
@@ -221,7 +255,10 @@ class RouterContractTests(unittest.TestCase):
         )
         self.assertEqual(kiosk2["payload"]["set"], "B")
         self.assertEqual(
-            [question["qid"] for question in kiosk2["payload"]["questions"]], ["a_star"]
+            [question["qid"] for question in kiosk2["payload"]["questions"]], ["Q1"]
+        )
+        self.assertEqual(
+            kiosk2["payload"]["questions"][0]["content"], "# question from set B\n"
         )
 
         kiosk3 = self.call(
@@ -237,12 +274,15 @@ class RouterContractTests(unittest.TestCase):
         questions = self.call("get_questions", client_addr=("10.0.0.2", 40002))
         self.assertEqual(questions["status"], "SUCCESS")
         self.assertEqual(questions["payload"]["set"], "B")
-        self.assertEqual(questions["payload"]["questions"][0]["qid"], "a_star")
+        self.assertEqual(questions["payload"]["questions"][0]["qid"], "Q1")
+        self.assertEqual(
+            questions["payload"]["questions"][0]["content"], "# question from set B\n"
+        )
         self.assertIn("set b", questions["message"].lower())
 
         questions_again = self.call("get_questions", client_addr=("10.0.0.1", 40001))
         self.assertEqual(questions_again["payload"]["set"], "A")
-        self.assertEqual(questions_again["payload"]["questions"][0]["qid"], "genetic_algorithm")
+        self.assertEqual(questions_again["payload"]["questions"][0]["qid"], "Q1")
 
         code = "print('hello')\n"
         submission = self.call(
@@ -250,8 +290,8 @@ class RouterContractTests(unittest.TestCase):
             {
                 "student_id": "S1",
                 "pc_id": "examkiosk1",
-                "qid": "genetic_algorithm",
-                "filename": "genetic_algorithm.py",
+                "qid": "Q1",
+                "filename": "Q1.py",
                 "code": code,
             },
         )
@@ -260,25 +300,24 @@ class RouterContractTests(unittest.TestCase):
         self.assertEqual(details["verdict"], "UNGRADED")
         self.assertEqual(details["score"], 0)
         self.assertIsInstance(details["score"], int)
-        self.assertIn("ungraded", details["details"].lower())
+        self.assertIn("graded", details["details"].lower())
+        self.assertIn("no verdict or score", details["details"].lower())
         self.assertEqual(len(self.pool.store["submissions"]), 1)
 
         student_folder = Path(self.user_args["responses_folder"]) / "S1"
-        saved_files = list(student_folder.glob("genetic_algorithm_*.py"))
+        saved_files = list(student_folder.glob("Q1_*.py"))
         self.assertEqual(len(saved_files), 1)
         self.assertNotIn("scored", saved_files[0].name)
         self.assertEqual(saved_files[0].read_text(encoding="utf-8"), code)
 
         stats = self.call("get_stats", {"student_id": "S1"})
         self.assertEqual(stats["status"], "SUCCESS")
-        self.assertIn("genetic_algorithm", stats["payload"]["stats"])
+        self.assertIn("Q1", stats["payload"]["stats"])
         self.assertNotIn("Best Score", stats["payload"]["stats"])
         self.assertIn("ungraded", stats["payload"]["stats"].lower())
 
         for action in ("get_recent_submissions", "get_best_submission"):
-            response = self.call(
-                action, {"student_id": "S1", "qid": "genetic_algorithm"}
-            )
+            response = self.call(action, {"student_id": "S1", "qid": "Q1"})
             self.assertEqual(response["status"], "SUCCESS")
             self.assertIn("ungraded", response["message"].lower())
             submissions = response["payload"]["submissions"]

@@ -55,18 +55,21 @@ cp .env.example server/.env      # then edit DB_* credentials
 Create the question folders like this (no judge/testcase folders needed):
 
 ```
-~/questions/<exam_id>/A/genetic_algorithm.py
-~/questions/<exam_id>/B/a_star.py
+~/questions/<exam_id>/A/Q1/genetic_algorithm.py
+~/questions/<exam_id>/B/Q1/a_star.py
 ...
 ```
 
 `<exam_id>` is generated from the interactive setup, e.g.
 `cse422l_fall2026_section1_quiz0`. Each directory directly inside the exam
-folder is a **set** (A, B, ...). Every `.md`, `.py`, `.java`, or `.cpp` file in
-a set is one question; its filename stem becomes the question ID shown to the
-student (e.g. `genetic_algorithm.py` → `genetic_algorithm`). Folders starting
-with `~` are ignored. Responses are created automatically under
-`~/responses/<exam_id>/<student_id>/`.
+folder is a **set** (A, B, ...), and each directory inside a set is a
+**question** (`Q1`, `Q2`, ...). The question folder name becomes the question
+ID sent to the student, so `A/Q1/genetic_algorithm.py` arrives in the student's
+workspace as `Q1/Q1.py`. A set may also keep question files directly in the
+set folder (`A/genetic_algorithm.py`); in that case the filename stem is used
+as the question ID. Only `.md`, `.py`, `.java`, and `.cpp` files are delivered.
+Folders starting with `~` are ignored. Responses are created automatically
+under `~/responses/<exam_id>/<student_id>/`.
 
 ### Host-based set distribution
 
