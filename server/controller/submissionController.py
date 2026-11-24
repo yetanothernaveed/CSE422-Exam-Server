@@ -2,8 +2,8 @@ import os
 from datetime import datetime, timezone
 
 UNGRADED_DETAILS = (
-    "Submission saved. This exam is ungraded: CSE422L submissions are never "
-    "graded and no verdict or score is computed. The score field is 0 only "
+    "Submission saved. This exam is not auto-graded: CSE422L submissions are never "
+    "auto-graded and no verdict or score is computed. The score field is 0 only "
     "because the CLI expects an integer."
 )
 

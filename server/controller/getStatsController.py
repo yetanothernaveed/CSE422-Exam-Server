@@ -51,7 +51,7 @@ def get_stats_controller(payload, DB_CONN_POOL):
         lines.append("No submissions found yet.")
     else:
         lines.append(f"Total submissions for student {student_id}: {total_submissions}")
-    lines.append("This exam is ungraded: no scores or verdicts are computed.")
+    lines.append("This exam is not auto-graded: no scores or verdicts are computed.")
 
     return {
         "status": "SUCCESS",
