@@ -82,8 +82,8 @@ class BlockingConnectionPool:
         return _PooledConnection(connection, self._slots.release)
 
 
-def connect_to_mysql_database(section, database_name):
-    """Connect to an exam database, creating it from schema.sql if absent."""
+def connect_to_mysql_database(database_name, roster_csv):
+    """Connect to an exam database, creating it from schema.sql and the roster CSV if absent."""
     import mysql.connector.pooling
     from mysql.connector import Error
 
@@ -91,8 +91,8 @@ def connect_to_mysql_database(section, database_name):
         raise ValueError(f"Invalid database name: {database_name}")
 
     if not database_exists(database_name):
-        print("Database does not exist. Creating it from db/schema.sql...")
-        create_and_populate_database(section, database_name)
+        print("Database does not exist. Creating it from db/schema.sql and the CSV roster...")
+        create_and_populate_database(roster_csv, database_name)
     else:
         print(f"Database '{database_name}' already exists. Connecting to it...")
 

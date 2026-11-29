@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 from .connectToDBServer import connect_to_mysql_server, close_connection_to_mysql_server
-from .gdrive import student_list
+from .roster import RosterError, load_roster
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 SAFE_DATABASE_NAME = re.compile(r"^[A-Za-z0-9_]+$")
@@ -79,13 +79,13 @@ def apply_schema(connection, database_name):
     print(f"Database '{database_name}' created from {SCHEMA_PATH.name}.")
 
 
-def populate_students(connection, section, database_name):
-    """Import the section's roster from Google Sheets into `students`."""
+def populate_students(connection, roster_csv, database_name):
+    """Import the roster from `roster_csv` into `students`."""
+    data = load_roster(roster_csv)
     cursor = connection.cursor()
     try:
         cursor.execute(f"USE {_checked_name(database_name)}")
-        data = student_list.StudentDataSingleton.get_student_list(section=section)
-        print(f"Found {len(data)} student(s) in section {section}. Populating database...")
+        print(f"Found {len(data)} student(s) in {roster_csv}. Populating database...")
 
         for student_id, student_name in data.items():
             cursor.execute(
@@ -96,11 +96,11 @@ def populate_students(connection, section, database_name):
     finally:
         cursor.close()
 
-    print(f"Database '{database_name}' populated with the section {section} roster.")
+    print(f"Database '{database_name}' populated with the roster from {roster_csv}.")
     connection.commit()
 
 
-def create_and_populate_database(section, database_name):
+def create_and_populate_database(roster_csv, database_name):
     conn = None
     try:
         conn = connect_to_mysql_server()
@@ -108,9 +108,11 @@ def create_and_populate_database(section, database_name):
             raise DatabaseError("Could not connect to the MySQL server.")
 
         apply_schema(conn, database_name)
-        populate_students(conn, section, database_name)
+        populate_students(conn, roster_csv, database_name)
     except DatabaseError:
         raise
+    except RosterError as e:
+        raise DatabaseError(f"Could not load student roster CSV: {e}") from e
     except Exception as e:
         raise DatabaseError(f"Error in create_and_populate_database: {e}") from e
     finally:

@@ -7,7 +7,7 @@ CREATE DATABASE IF NOT EXISTS __DB_NAME__
 
 USE __DB_NAME__;
 
--- Populated from the configured Google Sheets roster after this script runs.
+-- Populated from the CSV roster given at server startup after this script runs.
 CREATE TABLE students (
     id   VARCHAR(15) PRIMARY KEY,
     name TEXT NOT NULL

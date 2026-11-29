@@ -82,7 +82,7 @@ if __name__ == "__main__":
     )
 
     DB_CONN_POOL = connect_to_mysql_database(
-        section=user_args["section"],
         database_name=user_args["exam_id"],
+        roster_csv=user_args["roster_csv"],
     )
     start_server(user_args=user_args, DB_CONN_POOL=DB_CONN_POOL)

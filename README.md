@@ -13,7 +13,7 @@ A deliberately small version of the JMX exam server. Students can still use the
 | Removed | Kept |
 | --- | --- |
 | `pistonjudge/` and the judge loader | TCP server + 4-byte length-prefixed JSON protocol |
-| Scoring, verdicts, best-score tracking | Student roster from Google Sheets |
+| Scoring, verdicts, best-score tracking | Student roster from a CSV file given at startup |
 | Wrapper/testcase folder requirements | Per-PC session/attendance approval dialog |
 | `score` column and score reports | Submission files + score-free audit records |
 
@@ -36,7 +36,7 @@ examServer/
 │   │   ├── connectToDBServer.py
 │   │   ├── createAndPopulate.py
 │   │   ├── hostSets.py     # persistent PC IP -> assigned set mapping
-│   │   └── gdrive/         # Google Sheets student roster
+│   │   └── roster.py       # student roster loaded from the startup CSV
 │   ├── salp/               # wire protocol (send/receive JSON)
 │   └── utils/              # args, folders, dialog, slot helper, question sets
 └── tests/                  # contract tests with a stub database
@@ -49,8 +49,13 @@ cd ~/Work/CSE422L/examServer
 conda env create -f server/environment.yml
 conda activate jmx422lenv
 cp .env.example server/.env      # then edit DB_* credentials
-# Put service_account.json inside server/, or set GOOGLE_SERVICE_ACCOUNT_JSON.
 ```
+
+The startup prompts ask for a student list CSV path (for example
+`~/CSE422L-15.csv`). Its first header row needs `ID` and `Name` columns;
+other columns (attendance, labs, notes), secondary header rows, and blank rows
+are ignored. Duplicate IDs with conflicting names are rejected. The path is
+validated before the server starts listening.
 
 Create the question folders like this (no judge/testcase folders needed):
 
@@ -117,8 +122,8 @@ python server.py
 
 On first run, if the exam database does not exist, `db/schema.sql` is executed
 to create the database and its `students`, `sessions` and `submissions` tables.
-The `students` table is then populated from the configured Google Sheet. If
-the database already exists, neither step is repeated.
+The `students` table is then populated from the CSV path entered at startup. If
+the database already exists, neither step is repeated and the CSV is not read.
 
 ## CLI compatibility contract
 

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from db.roster import load_roster
+
 from .enums import SemesterEnum
 from .findCurrentSlot import currentSlot
 
@@ -20,6 +22,20 @@ def _confirm(prompt):
 
 def _expanded_path(value):
     return str(Path(value).expanduser())
+
+
+def _roster_csv_path(value):
+    """Validate the student list CSV and return its expanded absolute path."""
+    if not value:
+        return None
+    try:
+        candidate = Path(value.strip().strip("\"'")).expanduser()
+        if not candidate.is_file():
+            return None
+        load_roster(candidate)
+        return str(candidate.resolve())
+    except (OSError, UnicodeError, ValueError):
+        return None
 
 
 def take_args():
@@ -50,6 +66,13 @@ def take_args():
         "Enter the section: ",
         lambda value: int(value) if value.isdigit() and int(value) > 0 else None,
         "Invalid section. Please enter a positive integer.",
+    )
+    print()
+
+    roster_csv = _ask(
+        "Enter the path to the student list CSV (e.g., ~/CSE422L-15.csv): ",
+        _roster_csv_path,
+        "Invalid CSV path. Please enter a readable student list CSV with ID and Name columns.",
     )
     print()
 
@@ -106,6 +129,7 @@ def take_args():
         "semester": semester,
         "section": section,
         "year": year,
+        "roster_csv": roster_csv,
         "quiz_number": quiz_number,
         "slot": slot,
         "questions_folder_root": questions_folder_root,
