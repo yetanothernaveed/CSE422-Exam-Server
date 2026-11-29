@@ -60,8 +60,10 @@ validated before the server starts listening.
 Create the question folders like this (no judge/testcase folders needed):
 
 ```
+~/questions/<exam_id>/A/Q1/problem.pdf
 ~/questions/<exam_id>/A/Q1/genetic_algorithm.py
 ~/questions/<exam_id>/B/Q1/a_star.py
+~/questions/<exam_id>/B/Q1/writable_starter.py
 ...
 ```
 
@@ -70,10 +72,25 @@ Create the question folders like this (no judge/testcase folders needed):
 folder is a **set** (A, B, ...), and each directory inside a set is a
 **question** (`Q1`, `Q2`, ...). The question folder name becomes the question
 ID sent to the student, so `A/Q1/genetic_algorithm.py` arrives in the student's
-workspace as `Q1/Q1.py`. A set may also keep question files directly in the
-set folder (`A/genetic_algorithm.py`); in that case the filename stem is used
-as the question ID. Only `.md`, `.py`, `.java`, and `.cpp` files are delivered.
-Folders starting with `~` are ignored.
+workspace as `Q1/genetic_algorithm.py`. A set may also keep question files
+directly in the set folder (`A/genetic_algorithm.py`); in that case the
+filename stem is used as the question ID. Delivered file types are `.md`,
+`.py`, `.java`, and `.cpp` (sent as text) plus `.pdf` (sent as base64). Folders
+starting with `~` are ignored.
+
+### Original filenames and writable files
+
+Every delivered question carries its original server-side filename in the
+`filename` field, so the kiosk never has to guess it from the question ID.
+A file named `writable_starter.py` is still sent as `writable_starter.py`;
+`jmxd` strips the exact, case-sensitive `writable_` prefix before writing the
+file and gives only that file to the exam taker as writable (`0644`, owned by
+the kiosk user). Every other delivered file stays read-only (`0444`). A PDF
+can be made writable the same way (`writable_handout.pdf`).
+
+Two files that would land on the same kiosk path (for example `Q1/starter.py`
+and `Q1/writable_starter.py`) are rejected with a duplicate-file error instead
+of silently overwriting one another.
 
 Submissions are grouped by set, then by student:
 
@@ -131,8 +148,8 @@ the database already exists, neither step is repeated and the CSV is not read.
 | --- | --- | --- |
 | `jmx hello` | handled locally by `jmxd` | `jmx` prints `Hi!` |
 | `jmx hello --server` | `hello` | `status`, `message` (includes ungraded notice) |
-| `jmx start -i ID` | `start` | `student_id`, `student_name`, `exam_id`, `set`, `questions[{qid, content, extension}]` for that host's set |
-| `jmx get questions` | `get_questions` | `set` + `questions[...]` for the same host's set |
+| `jmx start -i ID` | `start` | `student_id`, `student_name`, `exam_id`, `set`, `questions[{qid, filename, content, extension, encoding, mime_type, size}]` for that host's set |
+| `jmx get questions` | `get_questions` | `set` + the same `questions[...]` for the same host's set |
 | `jmx submit -q Q1 -f Q1.py` | `submit` | `verdict="UNGRADED"`, `score=0`, `details` with the notice |
 | `jmx get stats` | `get_stats` | `payload.stats` string with submission counts, no scores |
 | `jmx get recent-submissions -q Q1` | `get_recent_submissions` | up to 3 newest `{filename, content, extension}` |
