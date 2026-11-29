@@ -61,6 +61,12 @@ class FakeCursor:
         elif "from host_sets where client_ip" in sql:
             row = self.store["host_sets"].get(params[0])
             self._rows = [(row[2],)] if row else []
+        elif "from host_sets where hostname" in sql:
+            self._rows = [
+                (row[2],)
+                for row in self.store["host_sets"].values()
+                if row[1] == params[0]
+            ]
         elif "insert into submissions" in sql:
             self.store["submissions"].append((params[0], params[1], params[2], datetime.now()))
             self._rows = []
@@ -222,7 +228,8 @@ class RouterContractTests(unittest.TestCase):
         stats = response["payload"]["stats"]
         self.assertIsInstance(stats, str)
         self.assertIn("no submissions", stats.lower())
-        self.assertIn("ungraded", stats.lower())
+        self.assertIn("graded", stats.lower())
+        self.assertIn("no scores", stats.lower())
 
     def test_every_cli_action_is_handled(self):
         hello = self.call("hello")
@@ -247,6 +254,8 @@ class RouterContractTests(unittest.TestCase):
             start["payload"]["questions"][0]["content"], "# question from set A\n"
         )
         self.assertIn("ungraded", start["payload"]["notice"].lower())
+        responses_root = Path(self.user_args["responses_folder"])
+        self.assertTrue((responses_root / "A" / "S1").is_dir())
 
         kiosk2 = self.call(
             "start",
@@ -260,6 +269,7 @@ class RouterContractTests(unittest.TestCase):
         self.assertEqual(
             kiosk2["payload"]["questions"][0]["content"], "# question from set B\n"
         )
+        self.assertTrue((responses_root / "B" / "S1").is_dir())
 
         kiosk3 = self.call(
             "start",
@@ -294,6 +304,7 @@ class RouterContractTests(unittest.TestCase):
                 "filename": "Q1.py",
                 "code": code,
             },
+            client_addr=("10.0.0.1", 40001),
         )
         self.assertEqual(submission["status"], "SUCCESS")
         details = submission["payload"]
@@ -304,7 +315,7 @@ class RouterContractTests(unittest.TestCase):
         self.assertIn("no verdict or score", details["details"].lower())
         self.assertEqual(len(self.pool.store["submissions"]), 1)
 
-        student_folder = Path(self.user_args["responses_folder"]) / "S1"
+        student_folder = Path(self.user_args["responses_folder"]) / "A" / "S1"
         saved_files = list(student_folder.glob("Q1_*.py"))
         self.assertEqual(len(saved_files), 1)
         self.assertNotIn("scored", saved_files[0].name)
@@ -314,10 +325,15 @@ class RouterContractTests(unittest.TestCase):
         self.assertEqual(stats["status"], "SUCCESS")
         self.assertIn("Q1", stats["payload"]["stats"])
         self.assertNotIn("Best Score", stats["payload"]["stats"])
-        self.assertIn("ungraded", stats["payload"]["stats"].lower())
+        self.assertIn("graded", stats["payload"]["stats"].lower())
+        self.assertIn("no scores", stats["payload"]["stats"].lower())
 
         for action in ("get_recent_submissions", "get_best_submission"):
-            response = self.call(action, {"student_id": "S1", "qid": "Q1"})
+            response = self.call(
+                action,
+                {"student_id": "S1", "qid": "Q1"},
+                client_addr=("10.0.0.1", 40001),
+            )
             self.assertEqual(response["status"], "SUCCESS")
             self.assertIn("ungraded", response["message"].lower())
             submissions = response["payload"]["submissions"]
@@ -331,6 +347,76 @@ class RouterContractTests(unittest.TestCase):
 
         unknown = self.call("not_a_command")
         self.assertEqual(unknown["status"], "ERROR")
+
+    def test_submissions_are_grouped_by_set(self):
+        for hostname, ip in (("examkiosk1", "10.0.0.1"), ("examkiosk2", "10.0.0.2")):
+            response = self.call(
+                "start",
+                {"student_id": "S1", "hostname": hostname},
+                client_addr=(ip, 40000),
+            )
+            self.assertEqual(response["status"], "SUCCESS")
+
+        responses_root = Path(self.user_args["responses_folder"])
+        for set_name, ip, hostname, code in (
+            ("A", "10.0.0.1", "examkiosk1", "set A code\n"),
+            ("B", "10.0.0.2", "examkiosk2", "set B code\n"),
+        ):
+            response = self.call(
+                "submit",
+                {
+                    "student_id": "S1",
+                    "pc_id": hostname,
+                    "qid": "Q1",
+                    "filename": "Q1.py",
+                    "code": code,
+                },
+                client_addr=(ip, 40000),
+            )
+            self.assertEqual(response["status"], "SUCCESS")
+
+            files = list((responses_root / set_name / "S1").glob("Q1_*.py"))
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0].read_text(encoding="utf-8"), code)
+
+            fetched = self.call(
+                "get_best_submission",
+                {"student_id": "S1", "qid": "Q1"},
+                client_addr=(ip, 40000),
+            )
+            self.assertEqual(fetched["status"], "SUCCESS")
+            self.assertEqual(fetched["payload"]["submissions"][0]["content"], code)
+            self.assertIn(f"set {set_name.lower()}", fetched["message"].lower())
+
+        # A new IP but a known hostname still resolves to that PC's set.
+        by_hostname = self.call(
+            "submit",
+            {
+                "student_id": "S1",
+                "pc_id": "examkiosk2",
+                "qid": "Q1",
+                "filename": "Q1.py",
+                "code": "hostname fallback\n",
+            },
+            client_addr=("10.9.9.9", 40000),
+        )
+        self.assertEqual(by_hostname["status"], "SUCCESS")
+        self.assertEqual(len(list((responses_root / "B" / "S1").glob("Q1_*.py"))), 2)
+
+        # With no mapping at all, the submission is still saved in the exam root.
+        unmapped = self.call(
+            "submit",
+            {
+                "student_id": "S1",
+                "pc_id": "unknown-pc",
+                "qid": "Q1",
+                "filename": "Q1.py",
+                "code": "no mapping\n",
+            },
+            client_addr=("10.9.9.8", 40000),
+        )
+        self.assertEqual(unmapped["status"], "SUCCESS")
+        self.assertEqual(len(list((responses_root / "S1").glob("Q1_*.py"))), 1)
 
     def test_submit_rejects_unsafe_filename(self):
         response = self.call(

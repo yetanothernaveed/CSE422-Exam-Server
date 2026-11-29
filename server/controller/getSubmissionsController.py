@@ -1,5 +1,7 @@
 import os
 
+from db import hostSets
+
 MAX_RECENT_SUBMISSIONS = 3
 
 
@@ -47,8 +49,46 @@ def _validate_request(payload, user_args):
     return student_id, qid, responses_folder, None
 
 
-def _find_submissions(qid, folder, limit):
-    """Return up to `limit` submission files for `qid`, newest first."""
+def _client_ip(client_addr):
+    if isinstance(client_addr, (tuple, list)) and client_addr:
+        return client_addr[0]
+    return client_addr if client_addr else None
+
+
+def _candidate_folders(responses_folder, student_id, selected_set):
+    """Folders to search, most likely first.
+
+    The mapped set is checked first. If it is unknown or has no files, the
+    other set folders and the old flat layout are still checked so a student
+    can always retrieve what was saved.
+    """
+    candidates = []
+    if selected_set:
+        candidates.append(
+            (selected_set, os.path.join(responses_folder, selected_set, student_id))
+        )
+
+    try:
+        set_names = sorted(
+            name
+            for name in os.listdir(responses_folder)
+            if not name.startswith("~")
+            and name != student_id
+            and os.path.isdir(os.path.join(responses_folder, name))
+        )
+    except OSError:
+        set_names = []
+
+    for name in set_names:
+        if name != selected_set:
+            candidates.append((name, os.path.join(responses_folder, name, student_id)))
+
+    candidates.append((None, os.path.join(responses_folder, student_id)))
+    return candidates
+
+
+def _find_submissions(qid, folder, set_name):
+    """Return all submission files for `qid` in `folder`, newest first."""
     if not os.path.isdir(folder):
         return []
 
@@ -73,27 +113,49 @@ def _find_submissions(qid, folder, limit):
                     "content": content,
                     "extension": os.path.splitext(entry.name)[1].lower(),
                     "_modified": modified,
+                    "_set": set_name,
                 }
             )
-
-    # Filenames carry UTC timestamps, but use the mtime for ordering with the
-    # filename as a deterministic tie-breaker.
-    submissions.sort(key=lambda item: (item["_modified"], item["filename"]), reverse=True)
-    submissions = submissions[:limit]
-    for submission in submissions:
-        del submission["_modified"]
 
     return submissions
 
 
-def _get_submissions(payload, user_args, best_only):
+def _get_submissions(payload, user_args, best_only, DB_CONN_POOL=None, client_addr=None):
     student_id, qid, responses_folder, error = _validate_request(payload, user_args)
     if error:
         return {"status": "ERROR", "message": error}
 
-    student_folder = os.path.join(responses_folder, student_id)
+    selected_set = hostSets.resolve_set(DB_CONN_POOL, client_ip=_client_ip(client_addr))
     limit = 1 if best_only else MAX_RECENT_SUBMISSIONS
-    submissions = _find_submissions(qid, student_folder, limit)
+
+    submissions = []
+    seen_filenames = set()
+    for index, (set_name, folder) in enumerate(
+        _candidate_folders(responses_folder, student_id, selected_set)
+    ):
+        found = _find_submissions(qid, folder, set_name)
+        if found and selected_set and index == 0:
+            # The caller's own set wins whenever it has submissions; only
+            # search the other sets when this PC has nothing of its own.
+            submissions = found
+            break
+        for submission in found:
+            if submission["filename"] in seen_filenames:
+                continue
+            seen_filenames.add(submission["filename"])
+            submissions.append(submission)
+
+    # Filenames carry UTC timestamps, but use the mtime for ordering with the
+    # filename as a deterministic tie-breaker.
+    submissions.sort(
+        key=lambda item: (item["_modified"], item["filename"]), reverse=True
+    )
+    submissions = submissions[:limit]
+
+    found_set = None
+    for submission in submissions:
+        found_set = submission.pop("_set")
+        submission.pop("_modified")
 
     if not submissions:
         return {
@@ -102,16 +164,17 @@ def _get_submissions(payload, user_args, best_only):
             "payload": {"submissions": []},
         }
 
+    set_hint = f" from set {found_set}" if found_set else ""
     if best_only:
         message = (
             f"Retrieved the most recently saved ungraded submission for student ID "
-            f"'{student_id}' and question ID '{qid}'. There are no scores, so "
+            f"'{student_id}' and question ID '{qid}'{set_hint}. There are no scores, so "
             "'best' means newest."
         )
     else:
         message = (
             f"Retrieved {len(submissions)} recent ungraded submission(s) for student ID "
-            f"'{student_id}' and question ID '{qid}'."
+            f"'{student_id}' and question ID '{qid}'{set_hint}."
         )
 
     return {
@@ -121,9 +184,13 @@ def _get_submissions(payload, user_args, best_only):
     }
 
 
-def get_recent_submissions_controller(payload, user_args):
-    return _get_submissions(payload, user_args, best_only=False)
+def get_recent_submissions_controller(payload, user_args, DB_CONN_POOL=None, client_addr=None):
+    return _get_submissions(
+        payload, user_args, best_only=False, DB_CONN_POOL=DB_CONN_POOL, client_addr=client_addr
+    )
 
 
-def get_best_submission_controller(payload, user_args):
-    return _get_submissions(payload, user_args, best_only=True)
+def get_best_submission_controller(payload, user_args, DB_CONN_POOL=None, client_addr=None):
+    return _get_submissions(
+        payload, user_args, best_only=True, DB_CONN_POOL=DB_CONN_POOL, client_addr=client_addr
+    )

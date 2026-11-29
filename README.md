@@ -68,8 +68,20 @@ ID sent to the student, so `A/Q1/genetic_algorithm.py` arrives in the student's
 workspace as `Q1/Q1.py`. A set may also keep question files directly in the
 set folder (`A/genetic_algorithm.py`); in that case the filename stem is used
 as the question ID. Only `.md`, `.py`, `.java`, and `.cpp` files are delivered.
-Folders starting with `~` are ignored. Responses are created automatically
-under `~/responses/<exam_id>/<student_id>/`.
+Folders starting with `~` are ignored.
+
+Submissions are grouped by set, then by student:
+
+```
+~/responses/<exam_id>/<set>/<student_id>/Q1_<timestamp>_<pc>.py
+```
+
+`jmx start` records the PC's set, so every later `jmx submit` and
+`jmx get recent-submissions` / `jmx get best-submission` from that PC uses the
+same set folder. If no mapping is available (for example, an unseen IP), the
+server falls back to searching all set folders for retrieval and saves new
+submissions directly under `~/responses/<exam_id>/<student_id>/` so nothing is
+lost.
 
 ### Host-based set distribution
 

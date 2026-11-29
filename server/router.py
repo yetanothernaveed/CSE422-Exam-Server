@@ -32,13 +32,17 @@ def router(message_json, user_args, DB_CONN_POOL, client_addr=None):
             payload, user_args, DB_CONN_POOL=DB_CONN_POOL, client_addr=client_addr
         )
     elif action == "submit":
-        return submit(payload, user_args, DB_CONN_POOL)
+        return submit(payload, user_args, DB_CONN_POOL, client_addr=client_addr)
     elif action == "get_stats":
         return get_stats_controller(payload, DB_CONN_POOL)
     elif action == "get_recent_submissions":
-        return get_recent_submissions_controller(payload, user_args)
+        return get_recent_submissions_controller(
+            payload, user_args, DB_CONN_POOL=DB_CONN_POOL, client_addr=client_addr
+        )
     elif action == "get_best_submission":
-        return get_best_submission_controller(payload, user_args)
+        return get_best_submission_controller(
+            payload, user_args, DB_CONN_POOL=DB_CONN_POOL, client_addr=client_addr
+        )
     elif action == "get":
         # jmxd never sends this bare action (jmx get requires a subcommand),
         # but handle it explicitly so no CLI path can reach an unknown action.

@@ -1,6 +1,8 @@
 import os
 from datetime import datetime, timezone
 
+from db import hostSets
+
 UNGRADED_DETAILS = (
     "Submission saved. This exam is not auto-graded: CSE422L submissions are never "
     "auto-graded and no verdict or score is computed. The score field is 0 only "
@@ -79,7 +81,13 @@ def _record_submission(pool, student_id, pc_id, qid):
             conn.close()
 
 
-def submit(payload, user_args, DB_CONN_POOL):
+def _client_ip(client_addr):
+    if isinstance(client_addr, (tuple, list)) and client_addr:
+        return client_addr[0]
+    return client_addr if client_addr else None
+
+
+def submit(payload, user_args, DB_CONN_POOL, client_addr=None):
     """Save a student's solution. No execution, judging, or scoring happens."""
     try:
         qid, filename, extension, student_id, pc_id, code, responses_folder = (
@@ -91,6 +99,18 @@ def submit(payload, user_args, DB_CONN_POOL):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     safe_pc = pc_id.replace(".", "_")
     saved_filename = f"{qid}_{stamp}_{safe_pc}.{extension}"
+
+    selected_set = hostSets.resolve_set(
+        DB_CONN_POOL, client_ip=_client_ip(client_addr), hostname=pc_id
+    )
+    if selected_set:
+        responses_folder = os.path.join(responses_folder, selected_set)
+    else:
+        # Never discard a submission just because the host mapping is missing.
+        print(
+            f"Warning: no question set is recorded for PC {pc_id}; "
+            f"saving {student_id}'s submission in the exam root folder."
+        )
 
     student_folder = os.path.join(responses_folder, student_id)
     os.makedirs(student_folder, exist_ok=True)

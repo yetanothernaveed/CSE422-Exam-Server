@@ -1,4 +1,8 @@
-"""Persistent mapping from a remote PC's IP to its assigned question set."""
+"""Persistent mapping from a remote PC to its assigned question set.
+
+The mapping is written by `jmx start` and reused when submissions are saved or
+retrieved so their files can be grouped by set under the responses folder.
+"""
 
 CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS host_sets (
@@ -80,3 +84,55 @@ def lookup(pool, client_ip):
             cursor.close()
         if conn is not None:
             conn.close()
+
+
+def lookup_by_hostname(pool, hostname):
+    """Fallback for clients whose IP differs from the one recorded at start."""
+    if pool is None or not hostname:
+        return None
+
+    conn = None
+    cursor = None
+    try:
+        conn = pool.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT set_name FROM host_sets WHERE hostname = %s "
+            "ORDER BY time DESC LIMIT 1",
+            (hostname,),
+        )
+        row = cursor.fetchone()
+        if isinstance(row, dict):
+            return row.get("set_name")
+        return row[0] if row else None
+    except Exception as e:
+        print(f"Warning: could not look up host set by hostname: {e}")
+        return None
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
+
+def _safe_set_name(set_name):
+    """Never let a stored value become a path component escape."""
+    if (
+        not isinstance(set_name, str)
+        or not set_name.strip()
+        or set_name in (".", "..")
+        or "/" in set_name
+        or "\\" in set_name
+        or "\x00" in set_name
+    ):
+        return None
+    return set_name.strip()
+
+
+def resolve_set(pool, client_ip=None, hostname=None):
+    """Return the set assigned to this PC, or None when it is unknown."""
+    for value in (lookup(pool, client_ip), lookup_by_hostname(pool, hostname)):
+        safe = _safe_set_name(value)
+        if safe:
+            return safe
+    return None

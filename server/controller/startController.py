@@ -174,7 +174,10 @@ def start_controller(payload, user_args=None, DB_CONN_POOL=None, client_addr=Non
             )
             print(f"Session started for student {student_id} on hostname {hostname}.")
 
-        student_folder = os.path.join(os.fspath(user_args["responses_folder"]), student_id)
+        # Keep each set's submissions separate under the exam folder.
+        student_folder = os.path.join(
+            os.fspath(user_args["responses_folder"]), assigned_set, student_id
+        )
         os.makedirs(student_folder, exist_ok=True)
     finally:
         if cursor is not None:
